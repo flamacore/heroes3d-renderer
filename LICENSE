@@ -14,10 +14,3 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
 COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
 OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
-
----
-The MIT terms above cover this repository's own source files. h3rt.exe links the NVIDIA NGX SDK (nvsdk_ngx_s.lib), which stays
-under NVIDIA's DLSS SDK license and is not covered by the MIT terms; NVIDIA's runtime DLLs are not part of this project.
-Third-party code in vendor/ keeps its own licence (THIRD_PARTY_NOTICES.md). Heroes of Might and Magic III is (c) Ubisoft
-Entertainment, Horn of the Abyss is the work of the HotA Crew, HD Mod of Alexander Barinov; nothing of theirs is in this
-repository. The pictures in docs/media are screenshots of the game.
