@@ -1,11 +1,8 @@
 /*
- * passes.h, part of VCMI engine
+ * passes.h, part of the Heroes3D Renderer
  *
- * Authors: listed in file AUTHORS in main folder
- *
- * License: GNU General Public License v2.0 or later
- * Full text of license available in license.txt file, in main folder
- *
+ * Copyright (c) 2026 flamacore
+ * License: MIT, see the file LICENSE
  */
 
 // GLSL sources of the full-screen passes. View space: x right, y up, z forward, in map pixels

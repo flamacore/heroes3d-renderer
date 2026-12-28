@@ -1,11 +1,8 @@
 /*
- * gfx.h, part of VCMI engine
+ * gfx.h, part of the Heroes3D Renderer
  *
- * Authors: listed in file AUTHORS in main folder
- *
- * License: GNU General Public License v2.0 or later
- * Full text of license available in license.txt file, in main folder
- *
+ * Copyright (c) 2026 flamacore
+ * License: MIT, see the file LICENSE
  */
 // Internal interface between the parts of the renderer, and its entry points (hd_).
 #pragma once

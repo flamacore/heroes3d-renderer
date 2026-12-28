@@ -1,11 +1,8 @@
 /*
- * gl.h, part of VCMI engine
+ * gl.h, part of the Heroes3D Renderer
  *
- * Authors: listed in file AUTHORS in main folder
- *
- * License: GNU General Public License v2.0 or later
- * Full text of license available in license.txt file, in main folder
- *
+ * Copyright (c) 2026 flamacore
+ * License: MIT, see the file LICENSE
  */
 // Only functions of both OpenGL 4.1 and OpenGL ES 3.2 are used, so that all platforms share one code path.
 // The DSA-style helpers below replace functions that ES does not provide.

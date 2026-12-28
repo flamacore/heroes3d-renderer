@@ -1,14 +1,11 @@
 /*
- * hd.h, part of VCMI engine
+ * hd.h, part of the Heroes3D Renderer
  *
- * Authors: listed in file AUTHORS in main folder
- *
- * License: GNU General Public License v2.0 or later
- * Full text of license available in license.txt file, in main folder
- *
+ * Copyright (c) 2026 flamacore
+ * License: MIT, see the file LICENSE
  */
 // Common definitions of the standalone 3D renderer for the adventure map and battles. It does not depend on VCMI:
-// it renders a World (scene.h) with OpenGL 4.1 or OpenGL ES 3.2; client/hd2d fills the World from the game.
+// it renders a World (scene.h) with OpenGL 4.1 or OpenGL ES 3.2; the program that uses it fills the World.
 #pragma once
 #include <algorithm>
 #include <array>

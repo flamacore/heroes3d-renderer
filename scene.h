@@ -1,11 +1,8 @@
 /*
- * scene.h, part of VCMI engine
+ * scene.h, part of the Heroes3D Renderer
  *
- * Authors: listed in file AUTHORS in main folder
- *
- * License: GNU General Public License v2.0 or later
- * Full text of license available in license.txt file, in main folder
- *
+ * Copyright (c) 2026 flamacore
+ * License: MIT, see the file LICENSE
  */
 // Public interface of the renderer: the data for one frame, filled by the client on the game thread.
 // Map coordinates: X east, Y south, Z up, in original graphics pixels, 32 per tile. The original graphics show the ground
