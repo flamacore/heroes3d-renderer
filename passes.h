@@ -289,7 +289,7 @@ void main()
 	// u_more of the ground: relief + 4 * gloss level (0..63)
 	float rb = dz.g < 1.5 ? texture(u_more, v_uv).r : 0.0, gloss = floor((rb + 2.0) / 4.0);
 	rb -= 4.0 * gloss, gloss /= 63.0;
-	shade *= clamp(1.0 + 3.0 * rb * mix(0.35, 1.0, lit), 0.25, 2.5);
+	shade *= clamp(1.0 + 3.0 * rb * mix(0.35, 1.0, lit), 0.08, 4.0);
 	// Sun strength up to 1 blends in the shading; above 1 it brightens lit surfaces by their angle to the sun
 	// Strength 3 doubles the brightness in full sun
 	float s1 = min(u_sun.w, 1.0), s2 = max(u_sun.w - 1.0, 0.0) * 0.5;

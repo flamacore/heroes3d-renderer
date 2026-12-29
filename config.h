@@ -19,6 +19,7 @@ struct Config
 	float zoom = 1.06f; ///< Zoom factor
 	float tall = 1.09f; ///< Height scale of standing sprites; 1: as drawn
 	int smooth = 1; ///< Interpolate movement and scrolling between game updates
+	float underground = 0.08f; ///< Darkness of the underground: 0 as bright as the surface, 1 dim
 	float sky = 0.79f; ///< Ambient light; scales with sun, so sun 0 gives night
 	float sun = 1.27f; ///< Intensity
 	float sun_elevation = 56; ///< Degrees
@@ -40,6 +41,23 @@ struct Config
 	int taa = 1;
 	float sharpen = 0.27f;
 	float detail = 1.71f; // fine structure added to the ground
+	/// Relief of the ground on the adventure map, see relief.h
+	int ground_3d = 1;
+	float ground_depth = 21;
+	float ground_light = 1.32f;
+	float ground_shadow = 1.86f;
+	float ground_hollows = .34f;
+	float ground_bumps = 3.08f;
+	float ground_own = .56f;
+	/// The same for battlefields, which are seen from a lower angle
+	int field_3d = 1;
+	float field_depth = 6;
+	float field_light = .9f;
+	float field_shadow = .8f;
+	float field_hollows = .8f;
+	float field_bumps = 1.2f;
+	float field_own = .8f;
+	int ground_quality = 2; ///< Of both: 0 low .. 3 ultra
 	float wave_height = 2.34f;
 	float water_scale = 1; ///< Size of the waves and patterns of the water
 	float foam = 2;

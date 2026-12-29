@@ -7,6 +7,7 @@
 #include "gfx.h"
 #include "passes.h"
 #include "poses.h"
+#include "relief.h"
 #include "scene_shaders.h"
 #include <algorithm>
 #include <cmath>
@@ -54,6 +55,7 @@ static V3 norm(V3 a)
 
 // Programs (p_), textures and render targets (t_), other state (s_)
 static GLuint p_compose;
+static GLuint p_height;
 static GLuint p_ground;
 static GLuint p_gshadow;
 static GLuint p_sea;
@@ -108,6 +110,16 @@ static struct
 	int x;
 	int y;
 	uint32_t key;
+	// Relief of the ground, see relief.h
+	GLuint high_fbo;
+	GLuint high;
+	int want; ///< texels per original pixel in each direction, as the settings demand
+	int up; ///< and as created, 0: not enough memory
+	float bumps;
+	float own;
+	bool raised; ///< valid for the part of the map at high_x, high_y
+	int high_x;
+	int high_y;
 } s_comp; ///< visible ground tiles, one texel per original pixel
 static Target t_scene;
 static Target t_mirror;
@@ -354,6 +366,13 @@ bool hd_init()
             {GL_FRAGMENT_SHADER, COMPOSE_FS}
     }
 	);
+	p_height = gl_program(
+		"ground relief",
+		{
+			{GL_VERTEX_SHADER,   HEIGHT_VS},
+            {GL_FRAGMENT_SHADER, HEIGHT_FS}
+    }
+	);
 	p_battle = gl_program(
 		"battlefield",
 		{
@@ -374,7 +393,7 @@ bool hd_init()
 			{GL_VERTEX_SHADER,   sc + GROUND_VS           },
 			{GL_FRAGMENT_SHADER,
 			 sc + "uniform sampler2D u_comp;\n#define ART(p) texelFetch(u_comp, clamp(p, ivec2(0), textureSize(u_comp, 0) - 1), 0)\n"
-				 + ENLARGE + GROUND_LIB + GBUF + GROUND_FS}
+				 + ENLARGE + GROUND_LIB + RELIEF + GBUF + GROUND_FS}
     }
 	);
 	p_gshadow = gl_program(
@@ -396,7 +415,7 @@ bool hd_init()
 		"sprites",
 		{
 			{GL_VERTEX_SHADER,   card_vs + sc + CARD_VS},
-            {GL_FRAGMENT_SHADER, sc + GBUF + card      }
+            {GL_FRAGMENT_SHADER, sc + RELIEF + GBUF + card}
     }
 	);
 	p_cshadow = gl_program(
@@ -444,6 +463,8 @@ bool hd_init()
 	make_volume();
 	glGenFramebuffers(1, &s_nodepth_fbo);
 	glGenFramebuffers(1, &s_comp.fbo);
+	glGenFramebuffers(1, &s_comp.high_fbo);
+	glNamedFramebufferDrawBuffers(s_comp.high_fbo, 1);
 	return !g_gl_failed;
 }
 
@@ -663,19 +684,26 @@ void hd_upload(const World & f)
 /// Draws the visible ground tiles into s_comp
 static void compose(const World & f)
 {
-	const uint32_t key = static_cast<uint32_t>(f.wx + 64) | static_cast<uint32_t>(f.wy + 64) << 9 | static_cast<uint32_t>(f.z) << 18 | 1u << 31;
-	const int w = f.wn * 32;
-	const int h = f.wm * 32;
+	const int x = f.wx & ~1; // Even numbers of tiles: the mip levels keep their place on the map when it scrolls
+	const int y = f.wy & ~1;
+	const int w = (f.wx + f.wn - x + 1) / 2 * 64;
+	const int h = (f.wy + f.wm - y + 1) / 2 * 64;
+	const uint32_t key = static_cast<uint32_t>(x + 64) | static_cast<uint32_t>(y + 64) << 9 | static_cast<uint32_t>(f.z) << 18 | 1u << 31;
 	if(w <= 0 || h <= 0 || (key == s_comp.key && w <= s_comp.w && h <= s_comp.h))
 		return;
+	if((key ^ s_comp.key) >> 18 != 0) // Another map or level
+		s_comp.raised = false;
 	s_comp.key = key;
-	s_comp.x = f.wx * 32;
-	s_comp.y = f.wy * 32;
+	s_comp.x = x * 32;
+	s_comp.y = y * 32;
 	if(w > s_comp.w || h > s_comp.h)
 	{
 		s_comp.w = std::max(w, s_comp.w);
 		s_comp.h = std::max(h, s_comp.h);
 		glDeleteTextures(2, s_comp.tex);
+		glDeleteTextures(1, &s_comp.high);
+		s_comp.high = 0;
+		s_comp.raised = false;
 		for(int i = 0; i < 2; i++)
 		{
 			s_comp.tex[i] = map_texture(GL_RGBA8, s_comp.w, s_comp.h, GL_LINEAR, 7);
@@ -765,6 +793,101 @@ static void tex(GLuint p, int unit, const char * name, GLuint t)
 	glUniform1i(L(p, name), unit);
 }
 
+/// Settings of the relief, separate for the map and battlefields
+struct Relief
+{
+	int on;
+	float depth;
+	float light;
+	float shadow;
+	float hollows;
+	float bumps;
+	float own;
+};
+
+static Relief relief_of(const World & f)
+{
+	const Config & c = cfg;
+	if(f.battle)
+		return {c.field_3d, c.field_depth, c.field_light, c.field_shadow, c.field_hollows, c.field_bumps, c.field_own};
+	return {c.ground_3d, c.ground_depth, c.ground_light, c.ground_shadow, c.ground_hollows, c.ground_bumps, c.ground_own};
+}
+
+/// Derives the relief from the composed ground
+static void raise_ground(const World & f)
+{
+	const Relief r = relief_of(f);
+	const int want = cfg.ground_quality > 0 && s_comp.w * s_comp.h < 3000000 ? 2 : 1;
+	const bool same = s_comp.raised && s_comp.bumps == r.bumps && s_comp.own == r.own && s_comp.want == want;
+	const int dx = s_comp.x - s_comp.high_x;
+	const int dy = s_comp.y - s_comp.high_y;
+	if(!r.on || !s_comp.key || (same && !dx && !dy))
+		return;
+	if(!s_comp.high || s_comp.want != want)
+		for(s_comp.up = want; s_comp.up; s_comp.up--)
+		{
+			glDeleteTextures(1, &s_comp.high);
+			s_comp.high = map_texture(GL_R16F, s_comp.w * s_comp.up, s_comp.h * s_comp.up, GL_LINEAR, 7, GL_REPEAT);
+			glNamedFramebufferTexture(s_comp.high_fbo, GL_COLOR_ATTACHMENT0, s_comp.high);
+			if(glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE)
+				break;
+		}
+	s_comp.raised = true;
+	s_comp.high_x = s_comp.x;
+	s_comp.high_y = s_comp.y;
+	s_comp.want = want;
+	s_comp.bumps = r.bumps;
+	s_comp.own = r.own;
+	if(!s_comp.up)
+		return;
+	glBindFramebuffer(GL_FRAMEBUFFER, s_comp.high_fbo);
+	glViewport(0, 0, s_comp.w * s_comp.up, s_comp.h * s_comp.up);
+	glDisable(GL_DEPTH_TEST);
+	glDisable(GL_BLEND);
+	glUseProgram(p_height);
+	glUniform4i(L(p_height, "u_org"), s_comp.x, s_comp.y, s_mapw, s_maph);
+	glUniform1i(L(p_height, "u_level"), f.z);
+	glUniform1i(L(p_height, "u_kind"), f.map->paint.empty() ? -1 : std::clamp(static_cast<int>(f.map->ground), 0, 11));
+	glUniform4f(L(p_height, "u_make"), static_cast<float>(s_comp.up), r.bumps, r.own, 0);
+	glBindTextureUnit(3, t_cell);
+	glBindTextureUnit(1, t_tiles);
+	tex(p_height, 2, "u_picture", s_comp.tex[0]);
+	glBindVertexArray(s_vao);
+	const int w = s_comp.w;
+	const int h = s_comp.h;
+	auto part = [w, h](int x0, int y0, int x1, int y1) // In pixels of the map, not larger than the texture
+	{
+		const int left = (x0 % w + w) % w;
+		const int top = (y0 % h + h) % h;
+		for(int x : {left, left - w}) // What goes past the end continues at the start
+			for(int y : {top, top - h})
+				if(x + x1 - x0 > 0 && y + y1 - y0 > 0)
+				{
+					glUniform4f(
+						L(p_height, "u_part"),
+						static_cast<float>(x) / w,
+						static_cast<float>(y) / h,
+						static_cast<float>(x + x1 - x0) / w,
+						static_cast<float>(y + y1 - y0) / h
+					);
+					glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+				}
+	};
+	constexpr int EDGE = 128; // The coarsest mip level is wrong so close to the edge of the picture
+	const int right = s_comp.x + w;
+	const int bottom = s_comp.y + h;
+	if(!same || std::abs(dx) > w - EDGE || std::abs(dy) > h - EDGE)
+		part(s_comp.x, s_comp.y, right, bottom);
+	else
+	{
+		if(dx)
+			part(dx > 0 ? right - dx - EDGE : s_comp.x, s_comp.y, dx > 0 ? right : s_comp.x - dx + EDGE, bottom);
+		if(dy)
+			part(s_comp.x, dy > 0 ? bottom - dy - EDGE : s_comp.y, right, dy > 0 ? bottom : s_comp.y - dy + EDGE);
+	}
+	glGenerateTextureMipmap(s_comp.high);
+}
+
 static float halton(int i, int b)
 {
 	float f = 1;
@@ -852,6 +975,12 @@ class FrameRenderer
 	GLuint picture = 0; ///< result of the last pass
 	bool shafts = false;
 
+	/// Factor of a light: v underground, or closer to 1 if the settings demand less darkness; 1 on the surface
+	float deep(float v) const
+	{
+		return under ? powf(v, h.underground) : 1.f;
+	}
+
 	void beginFrame();
 	void setSun();
 	void addLight(V3 p, float r, V3 c);
@@ -862,6 +991,7 @@ class FrameRenderer
 	void fitShadowMap(int size);
 	void drawShadowMap();
 	void drawScene();
+	void reliefUniforms(GLuint p, bool on);
 	void drawGround();
 	void findSea();
 	void drawSea();
@@ -907,6 +1037,7 @@ GLuint FrameRenderer::render()
 	limitLights();
 	uploadSprites();
 	compose(b);
+	raise_ground(b);
 	findSea();
 	if(sea)
 	{
@@ -972,7 +1103,7 @@ void FrameRenderer::setSun()
 	const float el = (under ? 76.f : std::clamp(h.sun_elevation + 6 - 16 * d4 * d4, 5.f, 89.f)) / 57.29578f;
 	sunw = {sinf(az) * cosf(el), -cosf(az) * cosf(el), sinf(el)};
 	sun = dir_view(sunw);
-	power = h.sun * (under ? .45f : 1.f);
+	power = h.sun * deep(.45f);
 	warm = std::max(d4, 0.f);
 	const float cool = std::max(-d4, 0.f);
 	daylight = std::min(h.sun, 1.f);
@@ -980,8 +1111,8 @@ void FrameRenderer::setSun()
 	share = std::max(.62f, h.shadow_strength);
 	all = sky * (1 - share) + daylight * share;
 	night = std::clamp(1 - all * 1.4f, 0.f, 1.f);
-	sunc = under ? V3{.70f, .82f, 1.f} : V3{1.f, .95f - .17f * warm - .05f * cool, .86f - .36f * warm - .04f * cool};
-	ambient = under ? V3{.74f, .78f, .92f} : V3{1.f + .05f * warm, 1.f - .04f * warm - .02f * cool, 1.f - .14f * warm + .03f * cool};
+	sunc = under ? V3{deep(.70f), deep(.82f), 1.f} : V3{1.f, .95f - .17f * warm - .05f * cool, .86f - .36f * warm - .04f * cool};
+	ambient = under ? V3{deep(.74f), deep(.78f), deep(.92f)} : V3{1.f + .05f * warm, 1.f - .04f * warm - .02f * cool, 1.f - .14f * warm + .03f * cool};
 	ambient = {ambient.x * (1 - .42f * (1 - daylight)), ambient.y * (1 - .22f * (1 - daylight)), ambient.z * (1 + .2f * (1 - daylight))};
 	if(under)
 	{
@@ -1330,6 +1461,18 @@ void FrameRenderer::drawScene()
 	s_drawn.swap(drawn);
 }
 
+void FrameRenderer::reliefUniforms(GLuint p, bool on)
+{
+	static const std::array<float, 4> DOWN = {8, 16, 32, 64};
+	static const std::array<float, 4> SUNWARD = {4, 7, 12, 20};
+	const int quality = std::clamp(h.ground_quality, 0, 3);
+	const Relief r = relief_of(b);
+	glUniform4f(L(p, "u_rel"), r.depth, r.light, r.shadow, r.hollows);
+	glUniform4f(L(p, "u_relq"), DOWN[quality], SUNWARD[quality], static_cast<float>(std::max(s_comp.up, 1)), on && r.on && s_comp.up ? 1.f : 0.f);
+	glUniform3f(L(p, "u_sunw"), sunw.x, sunw.y, sunw.z);
+	glBindTextureUnit(5, s_comp.high);
+}
+
 void FrameRenderer::drawGround()
 {
 	if(fight)
@@ -1341,7 +1484,7 @@ void FrameRenderer::drawGround()
 	glBindVertexArray(s_vao);
 	scene_uniforms(p_ground, sw, sh, jx, jy, time);
 	glUniform4f(L(p_ground, "u_grid"), gx0, gy0, step, 0);
-	glUniform3f(L(p_ground, "u_sunw"), sunw.x, sunw.y, sunw.z);
+	reliefUniforms(p_ground, true);
 	glUniform4fv(L(p_ground, "u_rock"), 1, b.map->rock);
 	glUniform4f(
 		L(p_ground, "u_fight"),
@@ -1451,6 +1594,7 @@ void FrameRenderer::drawSprites()
 {
 	scene_uniforms(p_card, sw, sh, jx, jy, time);
 	glUniform1f(L(p_card, "u_nearer"), fight ? 10.f : 0.f);
+	reliefUniforms(p_card, !fight);
 	glUniform4f(L(p_card, "u_cardp"), night, h.relief, h.contact, h.lights > 0 ? 1.f : 0.f);
 	glBindTextureUnit(8, t_atlas);
 	glBindTextureUnit(9, t_shape);
@@ -1584,7 +1728,7 @@ void FrameRenderer::drawSmoke()
 	glUniform4f(
 		L(p_smoke, "u_cloud"),
 		h.fog_smoke == 1 ? h.cloud_height : -1.f,
-		h.cloud_light * (under ? .45f : 1.f),
+		h.cloud_light * deep(.45f),
 		static_cast<float>(drift),
 		static_cast<float>(fno % 64)
 	);
@@ -1693,7 +1837,7 @@ void FrameRenderer::drawLighting()
 	glUniform3f(L(p_light, "u_tint"), .10f, .34f, .42f);
 	if(fight)
 	{
-		const float k = under ? .4f : 1.f;
+		const float k = deep(.4f);
 		glUniform3f(L(p_light, "u_hazecol"), sk1.x * k, sk1.y * k, sk1.z * k);
 	}
 	else
@@ -1703,7 +1847,7 @@ void FrameRenderer::drawLighting()
 	glUniform4f(
 		L(p_light, "u_cloud"),
 		h.fog_smoke == 1 ? h.cloud_height : h.fog_smoke == 2 ? -2.f : -1.f,
-		h.cloud_light * (under ? .45f : 1.f),
+		h.cloud_light * deep(.45f),
 		time,
 		thing_height() / s_eye.c
 	);

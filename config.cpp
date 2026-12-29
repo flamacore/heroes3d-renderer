@@ -58,7 +58,25 @@ const Opt OPTS[] = {
 	F(foam, 0, 2),
 	F(water_clarity, .2f, 3),
 	F(mirror, 0, 2),
+	H("relief"),
+	I(ground_3d, 0, 1, 0),
+	F(ground_depth, 0, 60),
+	F(ground_light, 0, 6),
+	F(ground_shadow, 0, 4),
+	F(ground_hollows, 0, 5),
+	F(ground_bumps, .25f, 8),
+	F(ground_own, 0, 4),
+	I(ground_quality, 0, 3, 4),
+	H("field"),
+	I(field_3d, 0, 1, 0),
+	F(field_depth, 0, 60),
+	F(field_light, 0, 6),
+	F(field_shadow, 0, 4),
+	F(field_hollows, 0, 5),
+	F(field_bumps, .25f, 8),
+	F(field_own, 0, 4),
 	H("atmosphere"),
+	F(underground, 0, 3),
 	F(exposure, .5f, 2),
 	F(contrast, .7f, 1.5f),
 	F(saturation, 0, 2),
@@ -130,6 +148,7 @@ Config config_defaults()
 		c.shafts = 0;
 		c.fog_smoke = 0;
 		c.volcano = 0;
+		c.ground_quality = 0;
 	}
 	return c;
 }
