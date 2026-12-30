@@ -362,7 +362,11 @@ extern bool g_battle_shown; ///< A battle is being displayed
 float thing_height(); ///< Vertical scale of standing sprites
 extern float g_zoom; ///< Current zoom, eased toward cfg.zoom
 Camera camera_for(float cx, float cy, float ground, int rw, int rh);
-void camera_edges(Camera & c, int w, int h); ///< Limits how far the view extends beyond a map of w x h tiles
+/// Limits how far the view extends beyond a map of w x h tiles. room: 0 hardly, 1 until the edge is in the middle of the screen
+void camera_edges(Camera & c, int w, int h, float room);
+/// Camera centre on one axis that keeps a hero in the middle of the screen while the original view is centred on it.
+/// v, hero: centre of the original view and position of the hero, limited, heroLimited: what camera_edges makes of them
+float camera_held(float v, float limited, float hero, float heroLimited);
 void camera_window(const Camera & c, int & x0, int & y0, int & x1, int & y1); ///< Tile rectangle to gather for this view
 void camera_ray(const Camera & c, float u, float v, float e[3], float d[3]); ///< Eye position e and direction d through view point u, v (0..1)
 bool camera_pick(const Camera & c, const Land & l, float u, float v, float & x, float & y); ///< Ground point under view point u, v (0..1)

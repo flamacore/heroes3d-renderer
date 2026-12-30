@@ -27,6 +27,8 @@ const Opt OPTS[] = {
 	F(pitch, 28, 75),
 	F(fov, 10, 60),
 	F(zoom, .6f, 3),
+	I(hero_center, 0, 1, 0),
+	F(edge_room, 0, 1),
 	F(tall, .6f, 1.4f),
 	H("battles"),
 	I(battle, 0, 1, 0),

@@ -17,6 +17,8 @@ struct Config
 	float pitch = 67; ///< Downward angle of the camera, degrees
 	float fov = 57; ///< Vertical field of view, degrees
 	float zoom = 1.06f; ///< Zoom factor
+	int hero_center = 1; ///< Keep the selected hero or town in the middle of the screen, also at the edges of the map
+	float edge_room = 0.6f; ///< How far the view extends beyond the map: 0 hardly, 1 until the edge is in the middle of the screen
 	float tall = 1.09f; ///< Height scale of standing sprites; 1: as drawn
 	int smooth = 1; ///< Interpolate movement and scrolling between game updates
 	float underground = 0.08f; ///< Darkness of the underground: 0 as bright as the surface, 1 dim

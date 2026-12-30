@@ -85,8 +85,10 @@ static float edge(float v, float g1, float c0, float c1, float mid)
 		return std::min(g1 - e1 - (g1 - v) / 2, g1 - e1);
 	return v;
 }
-void camera_edges(Camera & c, int w, int h)
+void camera_edges(Camera & c, int w, int h, float room)
 {
+	const float viewX = c.tx;
+	const float viewY = c.ty;
 	// All limits must be continuous in pitch, field of view and zoom, otherwise the view jumps when these change
 	const float width = w * 32.f;
 	const float height = h * 32.f;
@@ -110,6 +112,17 @@ void camera_edges(Camera & c, int w, int h)
 	const float m = c.dist - height * k;
 	const float mid = (sqrtf(m * m + 2 * k * height * c.dist) - m) / (2 * k); // Both edges equally far from the centre on screen
 	c.ty = edge(c.ty, height, n, height + 110 - s, mid);
+
+	c.tx += (viewX - c.tx) * room;
+	c.ty += (viewY - c.ty) * room;
+}
+
+/// Beside the hero the camera returns to its limits over three times their distance from the hero: it never jumps, and
+/// never moves against the original view
+float camera_held(float v, float limited, float hero, float heroLimited)
+{
+	const float off = hero - heroLimited;
+	return limited + off * std::max(0.f, 1 - fabsf(v - hero) / std::max(3 * fabsf(off), 1.f));
 }
 
 void camera_window(const Camera & c, int & x0, int & y0, int & x1, int & y1)
