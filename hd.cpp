@@ -752,6 +752,7 @@ static void card_source(GLuint buffer, int first)
 }
 
 static float s_sea_level = -4;
+static float s_floor = -1000;
 static void scene_uniforms(GLuint p, int w, int h, float jx, float jy, float time)
 {
 	glUseProgram(p);
@@ -761,6 +762,7 @@ static void scene_uniforms(GLuint p, int w, int h, float jx, float jy, float tim
 	glUniform4f(L(p, "u_peye"), s_prev.e.x, s_prev.e.y, s_prev.e.z, 0);
 	glUniform4f(L(p, "u_pcam"), s_prev.s, s_prev.c, s_prev.f, s_prev.y);
 	glUniform1f(L(p, "u_level"), s_sea_level);
+	glUniform1f(L(p, "u_floor"), s_floor);
 	glUniform4f(L(p, "u_win"), static_cast<float>(s_comp.x), static_cast<float>(s_comp.y), 1.f / s_comp.w, 1.f / s_comp.h);
 	glUniform4f(L(p, "u_lev"), static_cast<float>(s_mapw), static_cast<float>(s_maph), static_cast<float>(s_level), cfg.detail);
 	glUniform1f(L(p, "u_tall"), thing_height());
@@ -1067,6 +1069,7 @@ void FrameRenderer::beginFrame()
 	gr = s_prev_valid ? gr + (g1 - gr) * (1 - expf(-dt * 4)) : g1;
 	s_cam = fight ? battle_camera(b) : camera_for(b.cx, b.cy, gr, b.rw, b.rh);
 	s_sea_level = b.map->deck ? -70.f : -4.f;
+	s_floor = land.floor;
 	s_eye.s = sinf(s_cam.pitch);
 	s_eye.c = cosf(s_cam.pitch);
 	s_eye.f = sh / 2.f / tanf(s_cam.fov / 2);

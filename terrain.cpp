@@ -190,6 +190,6 @@ float land_height(const Land & l, float x, float y)
 	const float u = x - i;
 	const float v = y - j;
 	const float * p = &l.z[(size_t)j * l.w + i];
-	return (p[0] * (1 - u) + p[1] * u) * (1 - v) + (p[l.w] * (1 - u) + p[l.w + 1] * u) * v;
+	return std::max(l.floor, (p[0] * (1 - u) + p[1] * u) * (1 - v) + (p[l.w] * (1 - u) + p[l.w + 1] * u) * v);
 }
 }

@@ -148,6 +148,7 @@ struct Land
 	int w = 0; ///< Width of z, one height every 8 px
 	int h = 0; ///< Height of z
 	std::vector<float> z;
+	float floor = -1000; ///< Nothing stands lower than this: planks lead over the sea between two ships
 	int sw = 0; ///< Width of shore, one value every 4 px
 	int sh = 0; ///< Height of shore
 	std::vector<float> shore; ///< Signed distance to the shore in px: positive in water, negative on land

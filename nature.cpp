@@ -1330,7 +1330,7 @@ namespace
 		   { // Gangways
 			   for(float y : {G0, G1})
 				   for(int i = 0; i < 4; i++)
-					   box(396 + rnd(-2, 2), y - 13.5f + i * 9.f, 1.5707963f + rnd(-.02f, .02f), 4.1f, 46, 1.5f, 5, PLANK);
+					   box(396 + rnd(-2, 2), y - 13.5f + i * 9.f, 1.5707963f + rnd(-.02f, .02f), 4.1f, 46, -3.2f, .3f, PLANK); // Level with the deck: Land::floor
 		   });
 		mast(120, -70, -150, 1.4f);
 		mast(690, -70, -150, 1.7f);

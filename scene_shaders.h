@@ -43,6 +43,8 @@ float fbm(vec2 p)
 uniform sampler2D u_hgt;   // Ground height, one value every 8 px
 uniform sampler2D u_shore; // Distance into water (px, negative on land), one value every 4 px
 float landHeight(vec2 p) { return texture(u_hgt, (p / 8.0 + 0.5) / vec2(textureSize(u_hgt, 0))).r; }
+uniform float u_floor; // Land::floor
+float standHeight(vec2 p) { return max(landHeight(p), u_floor); }
 float shoreAt(vec2 p) // Cubic B-spline interpolation between values
 {
 	vec2 sz = vec2(textureSize(u_shore, 0)), t = p / 4.0, i = floor(t - 0.5) + 0.5, f = t - i;
@@ -564,7 +566,7 @@ void main()
 	v_c = a_c, v_rect = vec4(a_c.xy, a_b.xy), v_q = q * 2.0 - 1.0, v_fx = fx, v_line = a_f, v_lift = a_e.w, v_tint = a_g, v_fade = fract(a_d.w);
 	vec2 full = a_a.zw + vec2(q.x, 1.0 - q.y) * a_b.xy; // From the left and from below
 	vec2 at_ = vec2(a_a.x + (flip ? a_b.z - full.x : full.x), full.y) - vec2(a_e.x, a_a.y - a_e.y); // Relative to the foot
-	vec3 w, ground = vec3(a_e.xy, landHeight(a_e.xy) + max(a_e.w - 1.0, 0.0)), before = vec3(0.0);
+	vec3 w, ground = vec3(a_e.xy, standHeight(a_e.xy) + max(a_e.w - 1.0, 0.0)), before = vec3(0.0);
 	bool up = u_mode != 0 && u_mode != 4 && a_c.w >= 0.0;
 	v_n = vec3(0, 0, 1), v_h = 0.0, v_pic = full, v_whole = vec3(a_b.zw, a_c.w);
 	if (up) {
@@ -602,7 +604,7 @@ void main()
 			vec3 mid = vec3((a_a.x + (flip ? 1.0 - t : t) * a_b.z - a_e.x) * a_e.z, 0.0, 0.0), c = toWorld(stand(toView(ground + (a_e.w > 0.5 ? turn(mid, -u_cam.w) : mid)), vec2(0.0, f), f, 0.0, 0.0, u_cam.xy));
 			w.xy = c.xy + turn(vec3((q * 2.0 - 1.0) * vec2(a_b.x * 0.5, clamp(a_b.x * 0.22, 6.0, 40.0)) * a_e.z, 0.0), -u_cam.w).xy;
 		} else w.xy = place(vec2(at_.x + a_e.x, a_a.y - full.y), a_e);
-		w.z = landHeight(w.xy) + (u_mode == 0 ? 0.6 : 0.0);
+		w.z = standHeight(w.xy) + (u_mode == 0 ? 0.6 : 0.0);
 		v_view = toView(w), before = toView(w - vec3(a_d.xy, 0.0), u_peye.xyz, u_pcam.xyw);
 	}
 	v_uvw = vec3(a_c.xy + q * a_b.xy, 1.0);
