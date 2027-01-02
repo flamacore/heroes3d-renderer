@@ -21,7 +21,8 @@ struct Config
 	float edge_room = 0.6f; ///< How far the view extends beyond the map: 0 hardly, 1 until the edge is in the middle of the screen
 	float tall = 1.09f; ///< Height scale of standing sprites; 1: as drawn
 	int smooth = 1; ///< Interpolate movement and scrolling between game updates
-	float underground = 0.08f; ///< Darkness of the underground: 0 as bright as the surface, 1 dim
+	float underground = 0.08f; ///< Darkness of the underground: 0 as bright as the surface, 1 dim, 3 no sunlight
+	float cave_rock = 0.45f; ///< Brightness of the rock between caves, 0: black as in the original game
 	float sky = 0.79f; ///< Ambient light; scales with sun, so sun 0 gives night
 	float sun = 1.27f; ///< Intensity
 	float sun_elevation = 56; ///< Degrees
@@ -89,6 +90,7 @@ struct Config
 	float battle_tall = 1;
 	float battle_grass = 0.99f;
 	float battle_hexes = 2;
+	int battle_aim = 0; ///< The mouse selects 0: the hex under it, 1: the creature under it
 	int creature_interp = 0; ///< Poses between the images of creature animations: 0 none, 1 one, 2 three, 3 depending on the frame rate
 	int mod_fields = 1; ///< Battlefields of mods: 1 with their painted background, 0 with generated land
 	int week = 1; ///< The sun follows the day of the week

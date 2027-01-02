@@ -87,6 +87,7 @@ static int s_card_n; ///< a sprite is a grid of s_card_n x s_card_n quads
 static size_t s_inst_size;
 static std::array<GLuint, 2> t_hgt;
 static std::array<GLuint, 2> t_shore;
+static std::array<GLuint, 2> t_stream; ///< Land::flow
 static GLuint t_cell;
 static GLuint t_tiles;
 static GLuint t_paint;
@@ -110,6 +111,7 @@ static struct
 	int x;
 	int y;
 	uint32_t key;
+	float stone; ///< Config::cave_rock
 	// Relief of the ground, see relief.h
 	GLuint high_fbo;
 	GLuint high;
@@ -363,21 +365,21 @@ bool hd_init()
 		"ground tiles",
 		{
 			{GL_VERTEX_SHADER,   FS_VS     },
-            {GL_FRAGMENT_SHADER, COMPOSE_FS}
+            {GL_FRAGMENT_SHADER, std::string(NOISE) + COMPOSE_FS}
     }
 	);
 	p_height = gl_program(
 		"ground relief",
 		{
 			{GL_VERTEX_SHADER,   HEIGHT_VS},
-            {GL_FRAGMENT_SHADER, HEIGHT_FS}
+            {GL_FRAGMENT_SHADER, std::string(NOISE) + HEIGHT_FS}
     }
 	);
 	p_battle = gl_program(
 		"battlefield",
 		{
 			{GL_VERTEX_SHADER,   FS_VS    },
-            {GL_FRAGMENT_SHADER, BATTLE_FS}
+            {GL_FRAGMENT_SHADER, std::string(NOISE) + BATTLE_FS}
     }
 	);
 	p_grass = gl_program(
@@ -629,10 +631,11 @@ void hd_upload(const World & f)
 		fresh = true;
 		glDeleteTextures(2, t_hgt.data());
 		glDeleteTextures(2, t_shore.data());
+		glDeleteTextures(2, t_stream.data());
 		glDeleteTextures(1, &t_cell);
 		glDeleteTextures(1, &t_tiles);
 		glDeleteTextures(1, &t_fog);
-		t_hgt[1] = t_shore[1] = 0;
+		t_hgt[1] = t_shore[1] = t_stream[1] = 0;
 		for(int l = 0; l < m.levels; l++)
 		{
 			const Land & d = m.land[l];
@@ -640,6 +643,10 @@ void hd_upload(const World & f)
 			t_shore[l] = map_texture(GL_R16F, d.sw, d.sh, GL_LINEAR);
 			glTextureSubImage2D(t_hgt[l], 0, 0, 0, d.w, d.h, GL_RED, GL_FLOAT, d.z.data());
 			glTextureSubImage2D(t_shore[l], 0, 0, 0, d.sw, d.sh, GL_RED, GL_FLOAT, d.shore.data());
+			static constexpr std::array<uint8_t, 2> STILL = {128, 128};
+			const bool flows = !d.flow.empty();
+			t_stream[l] = map_texture(GL_RG8, flows ? d.sw : 1, flows ? d.sh : 1, GL_LINEAR);
+			glTextureSubImage2D(t_stream[l], 0, 0, 0, flows ? d.sw : 1, flows ? d.sh : 1, GL_RG, GL_UNSIGNED_BYTE, flows ? d.flow.data() : STILL.data());
 		}
 		t_cell = map_texture(GL_RGBA16UI, m.w, m.h * m.levels, GL_NEAREST);
 		glTextureSubImage2D(t_cell, 0, 0, 0, m.w, m.h * m.levels, GL_RGBA_INTEGER, GL_UNSIGNED_SHORT, m.cell.data());
@@ -689,11 +696,12 @@ static void compose(const World & f)
 	const int w = (f.wx + f.wn - x + 1) / 2 * 64;
 	const int h = (f.wy + f.wm - y + 1) / 2 * 64;
 	const uint32_t key = static_cast<uint32_t>(x + 64) | static_cast<uint32_t>(y + 64) << 9 | static_cast<uint32_t>(f.z) << 18 | 1u << 31;
-	if(w <= 0 || h <= 0 || (key == s_comp.key && w <= s_comp.w && h <= s_comp.h))
+	if(w <= 0 || h <= 0 || (key == s_comp.key && s_comp.stone == cfg.cave_rock && w <= s_comp.w && h <= s_comp.h))
 		return;
-	if((key ^ s_comp.key) >> 18 != 0) // Another map or level
+	if((key ^ s_comp.key) >> 18 != 0 || s_comp.stone != cfg.cave_rock) // Another map, level or rock
 		s_comp.raised = false;
 	s_comp.key = key;
+	s_comp.stone = cfg.cave_rock;
 	s_comp.x = x * 32;
 	s_comp.y = y * 32;
 	if(w > s_comp.w || h > s_comp.h)
@@ -735,6 +743,7 @@ static void compose(const World & f)
 		glUseProgram(p_compose);
 		glUniform4i(L(p_compose, "u_org"), s_comp.x, s_comp.y, s_mapw, s_maph);
 		glUniform1i(L(p_compose, "u_level"), f.z);
+		glUniform1f(L(p_compose, "u_stone"), cfg.cave_rock);
 		glBindTextureUnit(3, t_cell);
 		glBindTextureUnit(1, t_tiles);
 	}
@@ -772,6 +781,7 @@ static void scene_uniforms(GLuint p, int w, int h, float jx, float jy, float tim
 	glBindTextureUnit(2, s_comp.tex[1]);
 	glBindTextureUnit(3, t_cell);
 	glBindTextureUnit(6, t_shore[s_level]);
+	glBindTextureUnit(7, t_stream[s_level]);
 }
 
 static void set_common(GLuint p, int vw, int vh, int tw, int th)
@@ -977,12 +987,6 @@ class FrameRenderer
 	GLuint picture = 0; ///< result of the last pass
 	bool shafts = false;
 
-	/// Factor of a light: v underground, or closer to 1 if the settings demand less darkness; 1 on the surface
-	float deep(float v) const
-	{
-		return under ? powf(v, h.underground) : 1.f;
-	}
-
 	void beginFrame();
 	void setSun();
 	void addLight(V3 p, float r, V3 c);
@@ -1106,24 +1110,31 @@ void FrameRenderer::setSun()
 	const float el = (under ? 76.f : std::clamp(h.sun_elevation + 6 - 16 * d4 * d4, 5.f, 89.f)) / 57.29578f;
 	sunw = {sinf(az) * cosf(el), -cosf(az) * cosf(el), sinf(el)};
 	sun = dir_view(sunw);
-	power = h.sun * deep(.45f);
+	// Underground takes light away, but is not darker than a surface that is dark already. At 3 no sunlight is left
+	const float below = std::max(powf(.45f, h.underground) - .0304f * h.underground, 0.f);
+	power = under ? std::min(h.sun, std::max(h.sun, 1.f) * below) : h.sun;
 	warm = std::max(d4, 0.f);
 	const float cool = std::max(-d4, 0.f);
-	daylight = std::min(h.sun, 1.f);
+	daylight = std::min(power, 1.f);
 	sky = std::max(h.sky, 0.f) * (.32f + .68f * daylight);
 	share = std::max(.62f, h.shadow_strength);
 	all = sky * (1 - share) + daylight * share;
 	night = std::clamp(1 - all * 1.4f, 0.f, 1.f);
-	sunc = under ? V3{deep(.70f), deep(.82f), 1.f} : V3{1.f, .95f - .17f * warm - .05f * cool, .86f - .36f * warm - .04f * cool};
-	ambient = under ? V3{deep(.74f), deep(.78f), deep(.92f)} : V3{1.f + .05f * warm, 1.f - .04f * warm - .02f * cool, 1.f - .14f * warm + .03f * cool};
-	ambient = {ambient.x * (1 - .42f * (1 - daylight)), ambient.y * (1 - .22f * (1 - daylight)), ambient.z * (1 + .2f * (1 - daylight))};
 	if(under)
 	{
+		sunc = {1.f, 1.f, 1.f};
+		ambient = sunc * (1 - .23f * (1 - daylight)); // As dark as at night, but without the blue of the moon
 		skyh = {.10f, .12f, .17f};
 		skyz = {.05f, .06f, .09f};
 	}
 	else
 	{
+		sunc = {1.f, .95f - .17f * warm - .05f * cool, .86f - .36f * warm - .04f * cool};
+		ambient = {
+			(1.f + .05f * warm) * (1 - .42f * (1 - daylight)),
+			(1.f - .04f * warm - .02f * cool) * (1 - .22f * (1 - daylight)),
+			(1.f - .14f * warm + .03f * cool) * (1 + .2f * (1 - daylight))
+		};
 		skyh = {.62f + .22f * warm, .70f - .08f * warm, .76f - .22f * warm};
 		skyz = {.26f + .10f * warm, .44f - .06f * warm, .66f - .10f * warm};
 	}
@@ -1132,7 +1143,6 @@ void FrameRenderer::setSun()
 }
 
 /// Adds a point light. Lights close to each other are merged
-
 void FrameRenderer::addLight(V3 p, float r, V3 c)
 {
 	Light l = {to_view(p), r, c};
@@ -1153,6 +1163,7 @@ void FrameRenderer::collectSprites()
 	in.resize(b.spr.size());
 	drawn.reserve(b.spr.size());
 	s_lights.clear();
+	Light torch = {}; // Carried by the selected hero
 	for(size_t i = 0; i < b.spr.size(); i++)
 	{
 		const Spr & s = b.spr[i];
@@ -1221,8 +1232,10 @@ void FrameRenderer::collectSprites()
 				);
 		}
 		if(s.fx & FX_ACTIVE && s.type == 0x22 && (under || night > .1f) && h.lights > 0 && !(s.uid & 1))
-			addLight({X + 48, Y + 6, land_height(land, X + 48, Y) + 60}, 330, V3{1.f, .74f, .42f} * (under ? 1.5f : 1.5f * night)); // Lamp of a building
+			torch = {to_view({X + 48, Y + 6, land_height(land, X + 48, Y) + 60}), 330, V3{1.f, .74f, .42f} * (under ? 1.5f : 1.5f * night)};
 	}
+	if(torch.p.z > 0) // Not merged with other lights: it would stay behind at a fire the hero passes
+		s_lights.push_back(torch);
 }
 
 void FrameRenderer::addBattleLights()
@@ -1504,7 +1517,8 @@ void FrameRenderer::drawGround()
 		for(size_t i = 0; i < s.size(); i++)
 			for(int k = 0; k < 4; k++)
 			{
-				const float to = k < 3 ? static_cast<float>(fight->hex[i] >> k & 1) : static_cast<float>(fight->grid);
+				const int marks = fight->hex[i];
+				const float to = k == 3 ? static_cast<float>(fight->grid) : k == 2 && marks & 8 ? -1.f : static_cast<float>(marks >> k & 1);
 				float & v = s[i][k];
 				const float speed = to > v ? 16.f : 9.f;
 				v = s_prev_valid ? v + (to - v) * (1 - expf(-dt * speed)) : to;
@@ -1731,7 +1745,7 @@ void FrameRenderer::drawSmoke()
 	glUniform4f(
 		L(p_smoke, "u_cloud"),
 		h.fog_smoke == 1 ? h.cloud_height : -1.f,
-		h.cloud_light * deep(.45f),
+		h.cloud_light,
 		static_cast<float>(drift),
 		static_cast<float>(fno % 64)
 	);
@@ -1839,10 +1853,7 @@ void FrameRenderer::drawLighting()
 	glUniform3f(L(p_light, "u_skyz"), skyz.x, skyz.y, skyz.z);
 	glUniform3f(L(p_light, "u_tint"), .10f, .34f, .42f);
 	if(fight)
-	{
-		const float k = deep(.4f);
-		glUniform3f(L(p_light, "u_hazecol"), sk1.x * k, sk1.y * k, sk1.z * k);
-	}
+		glUniform3f(L(p_light, "u_hazecol"), sk1.x, sk1.y, sk1.z);
 	else
 		glUniform3f(L(p_light, "u_hazecol"), .60f + .22f * warm, .68f - .04f * warm, .74f - .18f * warm);
 	glUniform4f(L(p_light, "u_eye"), s_eye.e.x, s_eye.e.y, s_eye.e.z, s_eye.y);
@@ -1850,7 +1861,7 @@ void FrameRenderer::drawLighting()
 	glUniform4f(
 		L(p_light, "u_cloud"),
 		h.fog_smoke == 1 ? h.cloud_height : h.fog_smoke == 2 ? -2.f : -1.f,
-		h.cloud_light * deep(.45f),
+		h.cloud_light,
 		time,
 		thing_height() / s_eye.c
 	);
@@ -1933,7 +1944,7 @@ void FrameRenderer::drawShafts()
 	glBindSampler(1, s_shadow_sampler);
 	glUniformMatrix4fv(L(p_shaft, "u_lmat"), 1, GL_FALSE, s_lview.data());
 	glUniform4f(L(p_shaft, "u_sun"), sun.x, sun.y, sun.z, h.shafts);
-	glUniform3f(L(p_shaft, "u_down"), s_eye.s, s_eye.c, fight ? 0.f : s_eye.e.z);
+	glUniform3f(L(p_shaft, "u_down"), s_eye.s, s_eye.c, s_eye.e.z);
 	glUniform4f(L(p_shaft, "u_march"), s_shadow_far, static_cast<float>(fno % 64), s_cam.dist * .5f, 0);
 	fs_pass();
 	glBindSampler(1, 0);

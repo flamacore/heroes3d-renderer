@@ -152,6 +152,7 @@ struct Land
 	int sw = 0; ///< Width of shore, one value every 4 px
 	int sh = 0; ///< Height of shore
 	std::vector<float> shore; ///< Signed distance to the shore in px: positive in water, negative on land
+	std::vector<uint8_t> flow; ///< Same places: direction x, y of the rivers, 128: 0, 255: 1; empty: no rivers
 };
 /// Models of battlefield scenery; the gap to the next value is the number of variants
 enum
@@ -246,7 +247,7 @@ struct Label
 };
 struct Battle
 {
-	std::array<uint8_t, 17 * 11> hex = {}; ///< Flags: 1 reachable by the active stack, 2 hovered or targeted, 4 movement range of the hovered stack
+	std::array<uint8_t, 17 * 11> hex = {}; ///< Flags: 1 reachable by the active stack, 2 hovered or targeted, 4 movement range of the hovered stack, 8 which is an enemy
 	bool grid = false; ///< Show all hex borders
 	std::vector<Label> labels;
 	Siege siege;

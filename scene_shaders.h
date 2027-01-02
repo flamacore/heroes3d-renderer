@@ -63,8 +63,9 @@ uniform usampler2D u_cell;     // Per tile: land, river, road (image + 1, bits 1
 uniform sampler2DArray u_tiles; // a: liquid type (LIQ_*)
 uniform ivec4 u_org;  // xy: origin (px), zw: map size (tiles)
 uniform int u_level;
+uniform float u_stone; // Brightness of the rock between caves, which the original images leave black
 layout(location = 0) out vec4 o_col;  // rgb premultiplied by a; a: 0 for water, else 1
-layout(location = 1) out vec4 o_kind; // lava, mud, ice, void
+layout(location = 1) out vec4 o_kind; // lava, mud, ice
 vec4 tile(uint c, ivec2 q)
 {
 	if ((c & 0x3fffu) == 0u) return vec4(0.0);
@@ -72,11 +73,47 @@ vec4 tile(uint c, ivec2 q)
 	if ((c & 0x8000u) != 0u) q.y = 31 - q.y;
 	return texelFetch(u_tiles, ivec3(q, int(c & 0x3fffu) - 1), 0);
 }
+float facet(vec2 p) // Height of a broken surface: a tilted plane around each of a set of random points
+{
+	vec2 i = floor(p), f = p - i;
+	float best = 9.0, h = 0.0;
+	for (int k = 0; k < 9; k++) {
+		vec2 g = vec2(k % 3 - 1, k / 3 - 1), c = i + g, d = g + vec2(hash(c), hash(c + 37.7)) - f;
+		if (dot(d, d) >= best) continue;
+		float n = hash(c + 71.3), t = 6.2832 * fract(n * 5.7);
+		best = dot(d, d), h = 0.6 * n + 0.9 * dot(d, vec2(cos(t), sin(t)));
+	}
+	return h;
+}
+float rock(vec2 p, float grit)
+{
+	vec2 w = p + 16.0 * (vec2(fbm(p / 9.0), fbm(p / 9.0 + 31.0)) - 0.5);
+	return 0.9 * facet(w / vec2(44.0, 31.0)) + 0.5 * facet(w / vec2(19.0, 14.0) + 3.1) + 0.25 * facet(w / vec2(8.5, 6.5) + 7.7) + 0.35 * grit * fbm(p / 2.6);
+}
+vec3 stone(vec2 p, float foot) // Lit from the upper left like the original images; foot: 1 next to a cave, where the rock goes down
+{
+	float h = rock(p, 1.0 - foot), s = rock(p - 1.5, 1.0 - foot) - h, l = 0.45 + 1.1 * s / (1.0 + 1.4 * abs(s)) + 0.16 * (h - 0.4) + 0.3 * (fbm(p / 110.0) - 0.5);
+	return min(mix(vec3(0.40, 0.34, 0.29), vec3(0.60, 0.47, 0.35), fbm(p / 37.0 + 5.0)) * max(l, 0.05) * (1.0 - 0.72 * foot) * u_stone, 1.0);
+}
+bool solid(ivec2 p) // Rock with nothing drawn on it
+{
+	if (any(lessThan(p, ivec2(0))) || any(greaterThanEqual(p, u_org.zw * 32))) return false;
+	uvec4 c = texelFetch(u_cell, (p >> 5) + ivec2(0, u_level * u_org.w), 0);
+	return c.a == 9u && dot(tile(c.r, p & 31).rgb, vec3(1.0)) < 0.002;
+}
 void main()
 {
 	ivec2 p = clamp(ivec2(gl_FragCoord.xy) + u_org.xy, ivec2(0), u_org.zw * 32 - 1);
 	uvec4 c = texelFetch(u_cell, (p >> 5) + ivec2(0, u_level * u_org.w), 0);
 	vec4 t = tile(c.r, p & 31), r = tile(c.g, p & 31);
+	if (u_stone > 0.0 && solid(p)) {
+		float foot = 0.0;
+		for (int i = 0; i < 24; i++) { // Three rings of points around it
+			float w = 6.0 * float(i / 8 + 1), a = 0.7854 * float(i) + 0.26 * float(i / 8);
+			if (!solid(p + ivec2(round(w * vec2(cos(a), sin(a)))))) foot += 1.0 / 12.0;
+		}
+		t.rgb = stone(vec2(p) + 0.5, smoothstep(0.0, 1.0, foot));
+	}
 	if (r.a > 0.0) t = r;
 	// Roads are drawn half a tile lower
 	ivec2 q = p - ivec2(0, 16);
@@ -87,7 +124,7 @@ void main()
 	int a = int(t.a * 255.0 + 0.5);
 	float dry = a == 64 ? 0.0 : 1.0;
 	o_col = vec4(t.rgb * dry, dry);
-	o_kind = vec4(a == 96, a == 128, a == 160, c.a == 9u && dot(t.rgb, vec3(1.0)) < 0.01);
+	o_kind = vec4(a == 96, a == 128, a == 160, 0.0);
 }
 )";
 
@@ -99,12 +136,6 @@ uniform float u_top;   // Row where the ground begins
 uniform int u_special; // Special battlefield, -1: none
 layout(location = 0) out vec4 o_col;
 layout(location = 1) out vec4 o_kind; // lava, mud, ice
-float hash(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
-float vnoise(vec2 p)
-{
-	vec2 i = floor(p), f = fract(p), u = f * f * (3.0 - 2.0 * f);
-	return mix(mix(hash(i), hash(i + vec2(1, 0)), u.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), u.x), u.y);
-}
 float ship_gap(float y) { return 13.0 + 24.0 * smoothstep(0.0, 1.0, (230.0 - y) / 330.0); }
 // Tiling after Heitz and Neyret: blends three patches per point, chosen on a triangle grid
 vec3 pieces(vec2 p)
@@ -301,7 +332,9 @@ uniform sampler2D u_comp;  // Output of COMPOSE_FS
 #endif
 uniform sampler2D u_ckind;
 uniform usampler2D u_cell;
+uniform sampler2D u_stream; // Land::flow
 uniform vec4 u_lev;    // xy: map size (tiles), z: level, w: detail
+vec2 streamAt(vec2 p) { return (texture(u_stream, p / 4.0 / vec2(textureSize(u_stream, 0))).xy * 255.0 - 128.0) / 127.0; } // Direction of a river, 0: none
 vec4 cubicComp(vec2 t, vec2 sz) // Catmull-Rom with 9 bilinear fetches: keeps edges when magnified, without visible texels
 {
 	vec2 c = floor(t - 0.5) + 0.5, f = t - c;
@@ -353,7 +386,7 @@ layout(location = 2) out vec4 o_normal;
 layout(location = 3) out vec4 o_emit;
 layout(location = 4) out vec4 o_depth;  // r: view z, g: class (1 ground, 3 standing, 4 water)
 layout(location = 5) out vec4 o_motion;
-layout(location = 6) out vec4 o_more;    // Ground: relief + 4 * gloss; standing: shadow lookup offset
+layout(location = 6) out vec4 o_more;    // Ground: relief + 4 * gloss; standing: shadow lookup offset; water: how muddy
 )";
 
 inline constexpr const char * GROUND_FS = R"(
@@ -361,7 +394,14 @@ in vec3 v_w;
 in vec3 v_n;
 uniform vec4 u_rock;
 uniform vec4 u_fight; // xy: field origin, z: hex brightness, w: 0 not a battle, 1 battle, 2 battle with hexes over water
-uniform sampler2D u_hexes; // 17 x 11; r: reachable, g: hovered, b: marked, a: grid
+uniform sampler2D u_hexes; // 17 x 11; r: reachable, g: hovered, b: in reach of the hovered creature (negative: an enemy), a: grid
+/// An area of hexes: tinted ground inside a bright line with a dark one next to it, to be visible on sand and snow too
+void area(vec3 tone, float in_, float end, float best, inout vec3 c, inout vec3 e)
+{
+	float d = max(best, 0.0);
+	c = mix(c, tone * dot(c, vec3(0.45)), in_ * 0.3) * (1.0 - 0.55 * end * exp(-d * d / 30.0));
+	e += tone * (end * (0.8 * exp(-d / 1.1) + 0.12 * exp(-d / 6.0)) + in_ * 0.012);
+}
 void hexes(vec2 p, float px, inout vec3 c, inout vec3 e)
 {
 	float best = -1e3;
@@ -381,14 +421,16 @@ void hexes(vec2 p, float px, inout vec3 c, inout vec3 e)
 	vec2 side = sign(at_ + 1e-4), nb = cell + (22.0 - abs(at_.x) < slant ? vec2(side.x, 0.0) : vec2((int(cell.y) & 1) == 0 ? max(side.x, 0.0) : min(side.x, 0.0), side.y));
 	bool there = nb.x >= 0.0 && nb.x < 17.0 && nb.y >= 0.0 && nb.y < 11.0;
 	vec4 ns = there ? texelFetch(u_hexes, ivec2(nb), 0) : vec4(0.0);
-	float rim = s.r * (1.0 - ns.r), over = s.g * (1.0 - ns.g);
+	float over = s.g * (1.0 - ns.g);
 	float inner = cell.x > 0.5 && cell.x < 15.5 ? 1.0 : 0.0;
-	float line = (1.0 - smoothstep(0.35, 0.35 + max(px * 1.2, 0.5), best)) * s.a * inner, glow = exp(-max(best, 0.0) / 4.5), in_ = smoothstep(0.0, 1.0, best);
-	vec3 gold = vec3(1.0, 0.86, 0.52), pale = vec3(0.86, 0.92, 0.66);
+	float line = (1.0 - smoothstep(0.35, 0.35 + max(px * 1.2, 0.5), best)) * s.a * inner, in_ = smoothstep(0.0, 1.0, best);
+	vec3 pale = vec3(0.86, 0.92, 0.66);
 	c = mix(c, pale * (0.35 + 0.65 * dot(c, vec3(0.35))) * 1.25, line * 0.34 * u_fight.z);
-	c = mix(c, c * 1.10 + gold * 0.012, s.r * in_ * min(u_fight.z, 1.0)), e += gold * in_ * u_fight.z * (rim * (0.55 * exp(-max(best, 0.0) / 1.1) + 0.22 * exp(-max(best, 0.0) / 6.0)) + s.r * 0.012);
+	float on = in_ * min(u_fight.z, 1.0), foe = max(-s.b, 0.0), own = max(s.b, 0.0);
+	area(vec3(1.0, 0.82, 0.38), s.r * on, s.r * (1.0 - ns.r) * on, best, c, e);
 	c = mix(c, c * 1.18 + 0.02, s.g * in_), e += vec3(1.0, 0.93, 0.74) * in_ * (over * (0.9 * exp(-max(best, 0.0) / 1.3) + 0.42 * exp(-max(best, 0.0) / 7.0)) + s.g * 0.05);
-	e += vec3(0.35, 0.6, 1.0) * s.b * in_ * (0.06 + 0.4 * glow);
+	area(vec3(1.0, 0.22, 0.12), foe * in_, max(foe - max(-ns.b, 0.0), 0.0) * in_, best, c, e);
+	area(vec3(0.3, 0.62, 1.0), own * in_, max(own - max(ns.b, 0.0), 0.0) * in_, best, c, e);
 }
 void main()
 {
@@ -415,7 +457,15 @@ void main()
 	float t = u_eye.w, gloss = 0.0;
 	if (k.r > 0.02) { // Lava: drifting crust over glow
 		vec2 q = at_ * 0.05;
-		float n = fbm(q + vec2(t * 0.06, t * 0.03) + fbm(q * 1.7 - t * 0.04)), hot = smoothstep(0.35, 0.62, n);
+		float n = fbm(q + vec2(t * 0.06, t * 0.03) + fbm(q * 1.7 - t * 0.04)), run = 0.0;
+		vec2 F = streamAt(at_);
+		for (int i = 0; i < 2 && dot(F, F) > 0.01; i++) { // A river of lava runs down its bed
+			float f = fract(t * 0.25 + float(i) * 0.5);
+			vec2 o = q - F * (f - 0.5) * 1.6 + float(i) * 7.3;
+			run += (1.0 - abs(2.0 * f - 1.0)) * fbm(o + fbm(o * 1.7));
+		}
+		n = mix(n, run, smoothstep(0.1, 0.6, length(F)));
+		float hot = smoothstep(0.35, 0.62, n);
 		vec3 glow = mix(vec3(0.95, 0.16, 0.02), vec3(1.0, 0.72, 0.22), hot);
 		float w = smoothstep(0.1, 0.6, k.r);
 		c = mix(c, mix(vec3(0.12, 0.03, 0.02), glow, 0.35 + 0.65 * hot), w);
@@ -453,6 +503,24 @@ in vec3 v_w;
 uniform vec4 u_sea;   // x: wave height, y: foam, z: clarity, w: sun strength
 uniform vec2 u_tide;  // x: 1 / water_scale, y: time of the sea
 uniform vec3 u_deep, u_shallow, u_sunw;
+float streak(vec2 p, vec2 F)
+{
+	float s = 0.0;
+	for (int k = -3; k <= 3; k++) s += vnoise((p + F * float(k) * 3.4) * 0.36);
+	return smoothstep(0.27, 0.73, s / 7.0);
+}
+/// Streaks that drift along a river. x: 0..1, yz: slope. Two sets in turn, each fades out before it is stretched too much
+vec3 current(vec2 p, vec2 F, float t)
+{
+	vec3 r = vec3(0.0);
+	for (int k = 0; k < 2; k++) {
+		float f = fract(t * 0.5 + vnoise(p * 0.008) + float(k) * 0.5);
+		vec2 q = p - F * (f - 0.5) * 40.0 + float(k) * vec2(37.0, 71.0);
+		float a = streak(q, F);
+		r += (1.0 - abs(2.0 * f - 1.0)) * vec3(a, (streak(q + vec2(1.2, 0.0), F) - a) / 1.2, (streak(q + vec2(0.0, 1.2), F) - a) / 1.2);
+	}
+	return r;
+}
 float caustic(vec2 p, float t)
 {
 	float c = 0.0;
@@ -470,7 +538,9 @@ void main()
 	if (d < -1.2) discard;
 	vec4 kind = texture(u_ckind, (p - u_win.xy) * u_win.zw);
 	if (kind.r > 0.25) discard; // lava
-	float mud = smoothstep(0.1, 0.5, kind.g);
+	float muddy = kind.g; // The water is a little wider than in the image
+	for (int k = 0; k < 4; k++) muddy = max(muddy, texture(u_ckind, (p + 5.0 * vec2(k < 2 ? k * 2 - 1 : 0, k < 2 ? 0 : k * 2 - 5) - u_win.xy) * u_win.zw).g);
+	float mud = smoothstep(0.1, 0.5, muddy);
 	vec3 v = toView(v_w);
 	vec2 slope;
 	float var;
@@ -480,6 +550,10 @@ void main()
 	float gust = mix(0.5, 1.3, smoothstep(0.25, 0.75, fbm(w / 420.0 + t * vec2(0.012, 0.006))));
 	float rip = smoothstep(-1.0, 9.0, d) * u_sea.x * gust * mix(0.35, 0.95, wide) * (1.0 - 0.6 * mud);
 	slope *= rip;
+	vec2 F = streamAt(p);
+	float run = min(length(F) * 1.3, 1.0) * (1.0 - smoothstep(14.0, 46.0, d)); // A river has a current instead of waves
+	vec3 C = vec3(0.5, 0.0, 0.0);
+	if (run > 0.01) C = current(w, F, t), slope = mix(slope, C.yz * 1.5 * smoothstep(-1.0, 5.0, d) * u_sea.x * (1.0 - 0.5 * mud), run);
 	vec3 nw = normalize(vec3(-slope, 1.0)), V = -normalize(v);
 	float cosv = max(dot(V, dirView(vec3(0, 0, 1))), 0.15), bedd = clamp(d * 0.62, 0.0, 30.0) * mix(1.6, 1.0, wide);
 	vec3 bed = bedAt(p + nw.xy * min(d, 16.0) * 1.2) * mix(0.8, 0.55, smoothstep(0.0, 6.0, d));
@@ -487,10 +561,11 @@ void main()
 	vec3 T = exp(-vec3(0.16, 0.075, 0.058) / max(u_sea.z, 0.05) * bedd / cosv);
 	vec3 deep = mix(u_shallow, u_deep, smoothstep(4.0, 70.0, d));
 	vec3 body = bed * T + deep * (1.0 - T);
-	body = mix(body, vec3(0.20, 0.13, 0.07) * (0.7 + 0.6 * fbm(w * 0.07 + t * 0.05)), mud);
-	body = mix(body, vec3(0.085, 0.215, 0.33) * (0.8 + 0.5 * fbm(w * 0.09 - t * vec2(0.05, 0.08))), 0.72 * (1.0 - wide) * (1.0 - mud)); // Bluer tint so rivers do not look like wet ground
+	body = mix(body, vec3(0.58, 0.42, 0.25) * (0.7 + 0.6 * mix(fbm(w * 0.07 + t * 0.05), C.x, run)), mud);
+	body = mix(body, vec3(0.085, 0.215, 0.33) * (0.8 + 0.5 * mix(fbm(w * 0.09 - t * vec2(0.05, 0.08)), C.x, run)), 0.72 * (1.0 - wide) * (1.0 - mud)); // Bluer tint so rivers do not look like wet ground
+	body = mix(body, body * (0.72 + 0.56 * C.x) + vec3(0.09, 0.13, 0.15) * (1.0 - 0.6 * mud) * smoothstep(0.66, 0.95, C.x), run);
 	body *= clamp(1.0 + dot(nw.xy, u_sunw.xy) * 0.75 * u_sea.w, 0.78, 1.45); // Swell shading toward and away from the sun
-	vec3 cj = chop * rip * 1.2;
+	vec3 cj = chop * rip * 1.2 * (1.0 - run);
 	float fold = (1.0 - cj.x) * (1.0 - cj.y) - cj.z * cj.z, crest = (1.0 - smoothstep(0.05, 0.45, fold)) * 0.6 * wide;
 	float pattern = fbm(w * 0.07 + vec2(t * 0.07, t * 0.05)), lace = fbm(w * 0.19 - vec2(t * 0.11, t * 0.08));
 	float open_ = smoothstep(14.0, 40.0, shoreAt(p + 26.0 * normalize(vec2(shoreAt(p + vec2(6, 0)) - shoreAt(p - vec2(6, 0)), shoreAt(p + vec2(0, 6)) - shoreAt(p - vec2(0, 6))) + 1e-4)));
@@ -503,7 +578,7 @@ void main()
 	o_albedo = vec4(foam, clamp(crest + dot(slope, slope) * 2.0, 0.0, 1.0) * (1.0 - mud), sqrt(clamp(var * rip * rip / 0.25, 0.0, 1.0)), step(0.5, edge));
 	o_normal = vec4(dirView(nw), step(0.5, edge));
 	o_emit = vec4(0.0);
-	o_depth = vec4(v.z, 4.0, 0.0, step(0.5, edge)), o_more = vec4(0.0, 0.0, 0.0, step(0.5, edge));
+	o_depth = vec4(v.z, 4.0, 0.0, step(0.5, edge)), o_more = vec4(mud, 0.0, 0.0, step(0.5, edge));
 	o_motion = vec4(0.0);
 }
 )";

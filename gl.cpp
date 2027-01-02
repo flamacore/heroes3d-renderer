@@ -229,6 +229,7 @@ static const struct
     {"u_hexes", 4 },
     {"u_high",  5 },
     {"u_shore", 6 },
+    {"u_stream", 7},
     {"u_atlas", 8 },
     {"u_shape", 9 },
     {"u_pose",  10},

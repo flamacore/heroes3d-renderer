@@ -10,6 +10,15 @@
 #pragma once
 namespace hd
 {
+inline constexpr const char * NOISE = R"(
+float hash(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
+float vnoise(vec2 p)
+{
+	vec2 i = floor(p), f = fract(p), u = f * f * (3.0 - 2.0 * f);
+	return mix(mix(hash(i), hash(i + vec2(1, 0)), u.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), u.x), u.y);
+}
+float fbm(vec2 p) { return 0.55 * vnoise(p) + 0.3 * vnoise(p * 2.03 + 17.1) + 0.15 * vnoise(p * 4.1 + 5.3); }
+)";
 // The height texture wraps around: scrolling keeps what is done and draws only the part that comes into view
 inline constexpr const char * HEIGHT_VS = R"(
 uniform vec4 u_part; // Part of the texture to draw: x0, y0, x1, y1, each 0..1
@@ -24,13 +33,6 @@ uniform int u_level;
 uniform int u_kind; // Terrain of a battlefield (T_*), -1: adventure map
 uniform vec4 u_make; // x: texels per map pixel, y: size of the bumps, z: strength of the generated structure
 layout(location = 0) out float o;
-float hash(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
-float vnoise(vec2 p)
-{
-	vec2 i = floor(p), f = fract(p), u = f * f * (3.0 - 2.0 * f);
-	return mix(mix(hash(i), hash(i + vec2(1, 0)), u.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), u.x), u.y);
-}
-float fbm(vec2 p) { return 0.55 * vnoise(p) + 0.3 * vnoise(p * 2.03 + 17.1) + 0.15 * vnoise(p * 4.1 + 5.3); }
 float lumaAt(vec2 t, float lod) // Cubic B-spline interpolation between texels
 {
 	vec2 sz = vec2(textureSize(u_picture, int(lod)));
@@ -79,7 +81,7 @@ float structure(int kind, vec2 p) // Finer than the images, by terrain: -1..1
 	if (kind == 3) return 1.5 * (fbm(p / 24.0) - 0.5) + 0.35 * (vnoise(p / 2.3) - 0.5); // Snow
 	if (kind == 4) return 0.9 * (vnoise(vec2(p.x * 0.7, p.y * 0.3)) - 0.5) + 1.2 * (fbm(p / 11.0) - 0.5); // Swamp
 	if (kind == 5) return 1.1 * stones(p, 15.0, 0.5) + 0.8 * stones(p + 53.0, 7.0, 0.5) + 0.5 * (fbm(p / 6.0) - 0.5); // Rough
-	if (kind == 6) { // Subterranean: broken rock
+	if (kind == 6 || kind == 9) { // Subterranean: broken rock
 		vec3 c = cells(p / 14.0 + 0.4 * vnoise(p / 9.0));
 		return 0.9 * (c.z - 0.5) * smoothstep(0.0, 0.25, c.y) - 0.5 * (1.0 - smoothstep(0.0, 0.16, c.y)) + 0.6 * (fbm(p / 5.0) - 0.5);
 	}
@@ -90,7 +92,7 @@ float structure(int kind, vec2 p) // Finer than the images, by terrain: -1..1
 }
 // By terrain: how much of the fine, medium and large brightness differences is height, strength of the generated structure
 const vec4 KIND[12] = vec4[](vec4(1.0, 1.2, 0.5, 0.34), vec4(0.6, 1.2, 0.8, 0.30), vec4(1.1, 1.1, 0.4, 0.30), vec4(0.5, 1.0, 0.9, 0.34), vec4(1.0, 1.2, 0.5, 0.26), vec4(1.0, 1.4, 0.5, 0.36),
-	vec4(1.0, 1.4, 0.5, 0.30), vec4(1.0, 1.3, 0.5, 0.32), vec4(0.0), vec4(0.0), vec4(0.8, 0.75, 0.45, 0.24), vec4(0.9, 1.2, 0.5, 0.34));
+	vec4(1.0, 1.4, 0.5, 0.30), vec4(1.0, 1.3, 0.5, 0.32), vec4(0.0), vec4(1.0, 1.4, 0.5, 0.18), vec4(0.8, 0.75, 0.45, 0.24), vec4(0.9, 1.2, 0.5, 0.34));
 float road(ivec2 p) // 1 on roads, which are drawn half a tile lower
 {
 	ivec2 q = p - ivec2(0, 16);

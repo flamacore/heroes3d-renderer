@@ -119,7 +119,7 @@ uniform vec4 u_sun;     // xyz: direction toward the sun (view), w: strength
 uniform vec4 u_rays;    // Direction toward the sun from p for shadows: xyz + w * p
 uniform vec4 u_shadowp; // x: strength, y: softness (shadow texels), z, w: fade start and end (view depth)
 uniform vec4 u_light;   // x: AO strength, y: point light strength, z: frame noise
-uniform sampler2D u_more; // Ground: relief + 4 * gloss; standing sprites: shadow lookup offset toward the sun (map px)
+uniform sampler2D u_more; // Ground: relief + 4 * gloss; standing sprites: shadow lookup offset toward the sun (map px); water: how muddy
 uniform vec4 u_haze;    // x: strength, y: start depth, z: 1 / depth range, w: mist
 uniform vec3 u_hazecol;
 uniform int u_nlights;
@@ -268,7 +268,7 @@ void main()
 		if (u_water.w > 0.0) {
 			vec2 way = (n - u_up).xy * vec2(9.0, 15.0) * u_proj.z / z / u_game.xy;
 			vec4 m = texture(u_mirror, v_uv + way) * 0.5 + texture(u_mirror, v_uv + way * 1.7 + vec2(0.0, 1.5 / u_game.y)) * 0.25 + texture(u_mirror, v_uv + way * 0.4 - vec2(0.0, 1.5 / u_game.y)) * 0.25;
-			m *= clamp(0.72 * u_water.w, 0.0, 1.0);
+			m *= clamp(0.72 * u_water.w, 0.0, 1.0) * (1.0 - 0.8 * texture(u_more, v_uv).r); // Mud reflects little
 			// Colour above alpha is added as glow
 			vec3 own = min(m.rgb, vec3(m.a));
 			body = body * (1.0 - m.a) + own * vec3(0.92, 0.98, 1.06) * (u_ambient * u_day.z * mix(0.8, 1.0, lit) + add * u_light.y * 2.0) + (m.rgb - own) * 0.45;
@@ -320,14 +320,22 @@ void main()
 	vec2 flat_ = vec2(wp.x, wp.y - (dz.g > 1.5 && dz.g < 3.5 ? max(wp.z, 0.0) / u_cloud.w : 0.0));
 	// Without smoke the minimum is used, so that no black shapes cover explored land
 	float hidden = nothing ? 1.0 : u_cloud.x < 0.0 ? min(cloud(flat_), cloud(u_eye.xy + rel.xy * (u_eye.z / max(-rel.z, 1.0)))) : max(cloud(flat_), cloud(wp.xy));
+	float there = nothing ? 0.0 : 1.0; // How much of the ground is visible in the haze at the end of a battlefield
 	if (u_sky0.w > 0.5) {
 		hidden = 0.0;
-		if (nothing) c = skyAt(normalize(rel)) * u_day.z;
+		vec3 air = skyAt(normalize(rel)) * u_day.z;
+		if (nothing) c = air;
 		// Ground mist, desaturated: orange mist looks like sand
 		else if (u_haze.w > 0.0) {
 			vec3 d = normalize(rel);
 			float way = max(38.0 - wp.z, 0.0) / max(-d.z, 0.15), k = cloudNoise((wp.xy - d.xy * way * 0.5) * 5.0 + vec2(u_cloud.z * 26.0, 0.0), u_cloud.z);
 			c = mix(c, mix(vec3(dot(u_hazecol, vec3(0.3, 0.6, 0.1))), u_hazecol, 0.35) * u_day.z * 1.15, clamp((1.0 - exp(-way * 0.016 * u_haze.w)) * smoothstep(0.30, 0.72, k) * 1.25, 0.0, 0.8));
+		}
+		if (!nothing) { // The haze is 640 px wide, 160 in the south, close to the camera, and 250 in the north, behind the mountains
+			vec2 in_ = min(wp.xy, 32.0 * u_pitch.zw - wp.xy) / vec2(640.0, wp.y > 16.0 * u_pitch.w ? 160.0 : 250.0);
+			float side = min(in_.x, in_.y);
+			there = smoothstep(0.1, 1.0, side + (cloudNoise(wp.xy * 2.0 + vec2(u_cloud.z * 9.0, 0.0), u_cloud.z) - 0.5) * 0.5 * clamp(side * 5.0, 0.0, 1.0));
+			c = mix(air, c, there);
 		}
 	}
 	if (u_cloud.x < -1.5 && hidden > 0.0) c = mix(c, starField(u_eye.xy + rel.xy * (u_eye.z / max(-rel.z, 1.0))), hidden);
@@ -347,7 +355,7 @@ void main()
 		hidden = max(hidden, 1.0 - smoke.a);
 	}
 
-	if (nothing && u_sky0.w > 0.5) hidden = max(hidden, 0.75);
+	if (u_sky0.w > 0.5) hidden = max(hidden, 0.75 - 0.75 * there);
 	o = vec4(c, 1.0 - hidden); // a: bloom mask
 }
 )";
